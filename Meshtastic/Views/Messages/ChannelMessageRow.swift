@@ -4,26 +4,40 @@ import SwiftUI
 
 struct ChannelMessageRow: View {
 	@EnvironmentObject var appState: AppState
-	
+	@Environment(\.colorScheme) private var colorScheme
+
 	// Core Data object observed for changes (like Tapbacks being received)
 	@ObservedObject var message: MessageEntity
-	
+
 	let allMessages: FetchedResults<MessageEntity> // The full list for reply lookup
 	let previousMessage: MessageEntity?
 	let preferredPeripheralNum: Int
 	let channel: ChannelEntity
-	
+
 	@Binding var replyMessageId: Int64
 	@FocusState.Binding var messageFieldFocused: Bool
 	@Binding var messageToHighlight: Int64
 	let scrollView: ScrollViewProxy
 	let onInteractionComplete: () -> Void
+	let onTapReaction: (String) -> Void
 
 	private var isCurrentUser: Bool {
 		Int64(preferredPeripheralNum) == message.fromUser?.num
 	}
-	
-	init(message: MessageEntity, 
+
+	private var hasSamePrev: Bool {
+		guard let prev = previousMessage else { return false }
+		return prev.fromUser?.num == message.fromUser?.num
+	}
+
+	private var hasSameNext: Bool {
+		guard let messageIndex = allMessages.firstIndex(where: { $0.messageId == message.messageId }),
+			  messageIndex + 1 < allMessages.count else { return false }
+		let nextMessage = allMessages[messageIndex + 1]
+		return nextMessage.fromUser?.num == message.fromUser?.num
+	}
+
+	init(message: MessageEntity,
 		 allMessages: FetchedResults<MessageEntity>,
 		 previousMessage: MessageEntity?,
 		 preferredPeripheralNum: Int,
@@ -32,7 +46,8 @@ struct ChannelMessageRow: View {
 		 messageFieldFocused: FocusState<Bool>.Binding,
 		 messageToHighlight: Binding<Int64>,
 		 scrollView: ScrollViewProxy,
-		 onInteractionComplete: @escaping () -> Void) {
+		 onInteractionComplete: @escaping () -> Void,
+		 onTapReaction: @escaping (String) -> Void) {
 		// Initialize ObservedObject with the concrete instance
 		self._message = ObservedObject(initialValue: message)
 		self.allMessages = allMessages
@@ -44,94 +59,115 @@ struct ChannelMessageRow: View {
 		self._messageToHighlight = messageToHighlight
 		self.scrollView = scrollView
 		self.onInteractionComplete = onInteractionComplete
+		self.onTapReaction = onTapReaction
 	}
 
 	var body: some View {
-		VStack(alignment: .leading, spacing: 0) {
-			
+			VStack(alignment: .leading, spacing: 0) {
+
 			// Timestamp Header
 			if message.displayTimestamp(aboveMessage: previousMessage) {
 				Text(message.timestamp.formatted(date: .abbreviated, time: .shortened))
-					.font(.caption)
+					.font(.caption2)
 					.foregroundColor(.gray)
 					.frame(maxWidth: .infinity, alignment: .center)
-					.padding(.vertical, 5)
+					.padding(.vertical, 3)
 			}
-			
-			// Reply Message Block
-			if message.replyID > 0 {
-				let messageReply = allMessages.first(where: { $0.messageId == message.replyID })
-				
-				HStack {
-					Spacer(minLength: isCurrentUser ? 50 : 0)
-					
-					Button {
-						if let messageNum = messageReply?.messageId {
-							withAnimation(.easeInOut(duration: 0.5)) {
-								messageToHighlight = messageNum
-							}
-							scrollView.scrollTo(messageNum, anchor: .center)
-							Task {
-								DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-									withAnimation(.easeInOut(duration: 0.5)) {
-										messageToHighlight = -1
-									}
-								}
-							}
-						}
-					} label: {
-						Text(messageReply?.messagePayload ?? "EMPTY MESSAGE").foregroundColor(.accentColor).font(.caption2)
-							.padding(10)
-							.overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.blue, lineWidth: 0.5))
-						Image(systemName: "arrowshape.turn.up.left.fill")
-							.symbolRenderingMode(.hierarchical).imageScale(.large)
-							.foregroundColor(.accentColor).padding(.trailing)
-					}
-					if !isCurrentUser { Spacer(minLength: 50) }
-				}
-			}
+
 			// Main Message Row Content
-			HStack(alignment: .bottom) {
-				if isCurrentUser { Spacer(minLength: 50) }
+			HStack(alignment: .bottom, spacing: 6) {
+				if isCurrentUser { Spacer(minLength: 40) }
 				// Node Detail Tap
 				if !isCurrentUser {
-					CircleText(text: message.fromUser?.shortName ?? "?", color: Color(UIColor(hex: UInt32(message.fromUser?.num ?? 0))), circleSize: 50)
+					CircleText(text: message.fromUser?.shortName ?? "?", color: Color(UIColor(hex: UInt32(message.fromUser?.num ?? 0))), circleSize: 36)
 						.onTapGesture(count: 2) {
 							if let nodeNum = message.fromUser?.num {
 								appState.router.navigateToNodeDetail(nodeNum: Int64(nodeNum))
 							}
 						}
-						.padding(.all, 5).offset(y: -7)
 				}
-				
-				VStack(alignment: isCurrentUser ? .trailing : .leading) {
+
+				VStack(alignment: isCurrentUser ? .trailing : .leading, spacing: 2) {
 					let isDetectionSensorMessage = message.portNum == Int32(PortNum.detectionSensorApp.rawValue)
-					
+
 					// Sender Name Header
 					if !isCurrentUser && message.fromUser != nil {
-						Text("\(message.fromUser?.longName ?? "Unknown".localized ) (\(message.fromUser?.userId ?? "?"))")
-							.font(.caption).foregroundColor(.gray).offset(y: 8)
+						HStack(spacing: 4) {
+							Text(message.fromUser?.userId ?? "?")
+								.font(.caption2)
+								.foregroundColor(.secondary)
+							Text(message.fromUser?.longName ?? "Unknown".localized)
+								.font(.caption)
+								.foregroundColor(.gray)
+						}
+						.padding(.bottom, 2)
 					}
-					
+
+					VStack(alignment: .leading, spacing: 0) {
+						// Reply Message Block - wewnątrz bąbelka
+						if message.replyID > 0 {
+							let messageReply = allMessages.first(where: { $0.messageId == message.replyID })
+
+							Button {
+								if let messageNum = messageReply?.messageId {
+									withAnimation(.easeInOut(duration: 0.5)) {
+										messageToHighlight = messageNum
+									}
+									scrollView.scrollTo(messageNum, anchor: .center)
+									Task {
+										DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+											withAnimation(.easeInOut(duration: 0.5)) {
+												messageToHighlight = -1
+											}
+										}
+									}
+								}
+							} label: {
+								HStack(spacing: 4) {
+									Image(systemName: "arrowshape.turn.up.left.fill")
+										.symbolRenderingMode(.hierarchical)
+										.imageScale(.small)
+										.foregroundColor(.accentColor)
+									Text(messageReply?.fromUser?.userId ?? "?")
+										.foregroundColor(.secondary)
+										.font(.caption2)
+										.lineLimit(1)
+									Text(messageReply?.messagePayload ?? "EMPTY MESSAGE")
+										.foregroundColor(.secondary)
+										.font(.caption)
+										.lineLimit(1)
+								}
+								.padding(.vertical, 3)
+								.padding(.horizontal, 6)
+								.frame(maxWidth: .infinity, alignment: .leading)
+							.background(Color.black.opacity(colorScheme == .dark ? 0.3 : 0.1))
+								.cornerRadius(6)
+							}
+							.buttonStyle(PlainButtonStyle())
+							.padding(.bottom, 4)
+						}
+					}
+
 					// Message Bubble
 					HStack {
 						MessageText(
 							message: message,
 							tapBackDestination: .channel(channel),
-							isCurrentUser: isCurrentUser
-						) {
-							self.replyMessageId = message.messageId
-							self.messageFieldFocused = true
-						}
-						
+							isCurrentUser: isCurrentUser,
+							hasSamePrev: hasSamePrev,
+							hasSameNext: hasSameNext,
+							onReply: {
+								self.replyMessageId = message.messageId
+								self.messageFieldFocused = true
+							},
+							onRead: onInteractionComplete
+						)
+
 						if isCurrentUser && message.canRetry {
 							RetryButton(message: message, destination: .channel(channel))
 						}
 					}
-					
-					// Tapback Responses - Pass the closure to trigger the parent redraw
-					TapbackResponses(message: message, onRead: onInteractionComplete)
-					
+
 					// ACK Status / Error
 					HStack {
 						let ackErrorVal = RoutingError(rawValue: Int(message.ackError))
@@ -145,14 +181,18 @@ struct ChannelMessageRow: View {
 								.foregroundStyle(ackErrorVal?.color ?? Color.red).font(.caption2)
 						}
 					}
+
+					// Tapback Responses (reakcje jako małe bąbelki poniżej wiadomości)
+					TapbackResponses(message: message, onRead: onInteractionComplete, onTapReaction: onTapReaction)
+						.padding(.top, 2)
 				}
-				.padding(.bottom)
-				
-				if !isCurrentUser { Spacer(minLength: 50) }
+
+				if !isCurrentUser { Spacer(minLength: 40) }
 			}
-			.padding([.leading, .trailing])
+			.padding(.horizontal, 8)
+			.padding(.vertical, 2)
 			.frame(maxWidth: .infinity)
-			
+
 		}
 		.id(message.messageId) // ID for scrolling/highlighting
 	}

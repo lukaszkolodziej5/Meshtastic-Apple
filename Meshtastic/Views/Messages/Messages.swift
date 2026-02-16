@@ -27,42 +27,35 @@ struct Messages: View {
 		NavigationSplitView(columnVisibility: $columnVisibility) {
 			List(selection: $router.navigationState.messages) {
 				NavigationLink(value: MessagesNavigationState.channels()) {
-					Spacer()
 					Label {
 						Text("Channels")
 							.badge(unreadChannelMessages)
-							.font(.title2)
-							.padding()
+							.font(.body)
 					} icon: {
 						Image(systemName: "person.2")
 							.symbolRenderingMode(.hierarchical)
 							.foregroundColor(.accentColor)
-							.font(.title2)
-							.padding()
+							.font(.body)
 					}
 				}
 				.alignmentGuide(.listRowSeparatorLeading) {
 					$0[.leading]
 				}
 				NavigationLink(value: MessagesNavigationState.directMessages()) {
-					Spacer()
 					Label {
 						Text("Direct Messages")
 							.badge(unreadDirectMessages)
-							.font(.title2)
-							.padding()
+							.font(.body)
 					} icon: {
 						Image(systemName: "person")
 							.symbolRenderingMode(.hierarchical)
 							.foregroundColor(.accentColor)
-							.font(.title2)
-							.padding()
+							.font(.body)
 					}
 				}
 				.alignmentGuide(.listRowSeparatorLeading) {
 					$0[.leading]
 				}
-				Spacer()
 				TipView(MessagesTip(), arrowEdge: .top)
 					.tipViewStyle(PersistentTip())
 					.listRowSeparator(.hidden)

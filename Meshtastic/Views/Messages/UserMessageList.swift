@@ -63,7 +63,25 @@ struct UserMessageList: View {
 
 	var body: some View {
 		// Cast user.messageList to an array for easier indexing and ForEach.
-		let messages: [MessageEntity] = Array(allPrivateMessages)
+		// Filter out messages that are either:
+		// - Replies that are only emoji (tapback reactions)
+		// - Replies that contain emoji (tapback reactions)
+		let messages: [MessageEntity] = Array(allPrivateMessages).filter { message in
+			// If it's a reply and only emoji, hide
+			if message.replyID > 0 && message.isEmojiOnlyReply {
+				return false
+			}
+			// If it's a reply and contains emoji, hide
+			if message.replyID > 0 && message.isEmoji {
+				return false
+			}
+			// If it's a standalone emoji message in DM (probably a reaction without replyID), hide
+			if message.toUser != nil && message.isEmoji {
+				return false
+			}
+			// Otherwise, show
+			return true
+		}
 
 		// Precompute previous message
 		let previousByID: [Int64: MessageEntity?] = {
@@ -79,7 +97,7 @@ struct UserMessageList: View {
 					LazyVStack {
 						ForEach(messages, id: \.messageId) { message in
 							let previousMessage: MessageEntity? = previousByID[message.messageId] ?? nil
-							
+
 							UserMessageRow(
 								message: message,
 								allMessages: messages,
@@ -90,7 +108,23 @@ struct UserMessageList: View {
 								messageFieldFocused: $messageFieldFocused,
 								messageToHighlight: $messageToHighlight,
 								scrollView: scrollView,
-								onInteractionComplete: handleInteractionComplete
+								onInteractionComplete: handleInteractionComplete,
+								onTapReaction: { emoji in
+									Task {
+										do {
+											try await accessoryManager.sendMessage(
+												message: emoji,
+												toUserNum: user.num,
+												channel: 0,
+												isEmoji: true,
+												replyID: message.messageId
+											)
+											context.refresh(user, mergeChanges: true)
+										} catch {
+											Logger.data.error("Failed to send reaction: \(error.localizedDescription)")
+										}
+									}
+								}
 							)
 							.onAppear {
 								// Only mark as read if the app is in the foreground

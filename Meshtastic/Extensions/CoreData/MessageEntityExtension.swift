@@ -22,18 +22,43 @@ extension MessageEntity {
 		return re?.canRetry ?? false
 	}
 
+	/// Check if this message is a reply that contains only emoji (no text or only emoji characters)
+	var isEmojiOnlyReply: Bool {
+		guard replyID > 0 else { return false }
+		guard let text = messagePayload?.trimmingCharacters(in: .whitespacesAndNewlines),
+			  !text.isEmpty else { return false }
+
+		// Use grapheme clusters to count user-perceived characters, which is important for emojis that can be composed of multiple Unicode scalars
+		let graphemes = Array(text)
+		guard graphemes.count <= 5 else { return false }
+
+		// Check if the text contains only emoji/symbol characters
+		let emojiPattern = #"^[\p{Emoji}\p{Emoji_Presentation}\p{Emoji_Modifier}\p{Emoji_Modifier_Base}\p{Emoji_Component}\u{200D}\u{FE0F}\u{FE0E}]+$"#
+		guard let regex = try? NSRegularExpression(pattern: emojiPattern, options: []) else {
+			return false
+		}
+		let range = NSRange(text.startIndex..., in: text)
+		let isEmojiOnly = regex.firstMatch(in: text, options: [], range: range) != nil
+		// Debug: log cases where replyID > 0, isEmoji == true, but not recognized as emoji-only reply
+
+		return isEmojiOnly
+	}
+
 	var tapbacks: [MessageEntity] {
 		let context = PersistenceController.shared.container.viewContext
 		let fetchRequest = MessageEntity.fetchRequest()
 		fetchRequest.sortDescriptors = [
 			NSSortDescriptor(key: "messageTimestamp", ascending: true)
 		]
+		// Fetch all replies to this message
 		fetchRequest.predicate = NSPredicate(
-			format: "replyID == %lld AND isEmoji == true",
+			format: "replyID == %lld",
 			self.messageId
 		)
 
-		return (try? context.fetch(fetchRequest)) ?? [MessageEntity]()
+		let allReplies = (try? context.fetch(fetchRequest)) ?? [MessageEntity]()
+		// Filter only those that are emoji or emoji-only replies
+		return allReplies.filter { $0.isEmoji || $0.isEmojiOnlyReply }
 	}
 
 	func displayTimestamp(aboveMessage: MessageEntity?) -> Bool {
@@ -59,8 +84,7 @@ extension MessageEntity {
 			let users = try context.fetch(request)
 
 			// If exactly one match is found, return its name
-			if users.count == 1, let name = users.first?.longName, !name.isEmpty
-			{
+			if users.count == 1, let name = users.first?.longName, !name.isEmpty {
 				return "\(name)"
 			}
 

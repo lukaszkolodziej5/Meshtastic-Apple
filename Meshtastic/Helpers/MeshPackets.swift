@@ -706,7 +706,7 @@ func routingPacket (packet: MeshPacket, connectedNodeNum: Int64, context: NSMana
 					fetchedMessage[0].receivedACK = true
 					fetchedMessage[0].relays += 1
 				}
-				
+
 				fetchedMessage[0].ackSNR = packet.rxSnr
 				if packet.rxTime > 0 {
 					fetchedMessage[0].ackTimestamp = Int32(truncatingIfNeeded: packet.rxTime)
@@ -954,6 +954,22 @@ func textMessageAppPacket(
 			newMessage.snr = packet.rxSnr
 			newMessage.rssi = packet.rxRssi
 			newMessage.isEmoji = packet.decoded.emoji == 1
+			Logger.data.info("DEBUG: Message id=\(newMessage.messageId), payload=\(messageText ?? "nil"), isEmoji=\(newMessage.isEmoji), replyID=\(newMessage.replyID), packet.emoji=\(packet.decoded.emoji)")
+			// Additionally check if the message payload contains only emoji
+			if !newMessage.isEmoji, let text = messageText?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+				let graphemes = Array(text)
+				Logger.data.info("DEBUG: Checking emoji for text='\(text)', graphemes.count=\(graphemes.count)")
+				if graphemes.count <= 5 { // Limit to prevent false positives
+					let isAllEmoji = text.allSatisfy(\.isEmoji)
+					Logger.data.info("DEBUG: allSatisfy isEmoji: \(isAllEmoji) for text='\(text)'")
+					if isAllEmoji {
+						Logger.data.info("DEBUG: Setting isEmoji=true for text='\(text)'")
+						newMessage.isEmoji = true
+					}
+				} else {
+					Logger.data.info("DEBUG: Too many graphemes, not setting isEmoji")
+				}
+			}
 			newMessage.channel = Int32(packet.channel)
 			newMessage.portNum = Int32(packet.decoded.portnum.rawValue)
 			if packet.decoded.portnum == PortNum.detectionSensorApp {
@@ -989,7 +1005,7 @@ func textMessageAppPacket(
 						newMessage.pkiEncrypted = true
 						newMessage.publicKey = packet.publicKey
 					}
-					
+
 					/// Check for key mismatch
 					if let nodeKey = newMessage.fromUser?.publicKey {
 						if newMessage.toUser != nil && packet.pkiEncrypted && !packet.publicKey.isEmpty {

@@ -23,28 +23,29 @@ struct ChannelMessageList: View {
 	@AppStorage("preferredPeripheralNum") private var preferredPeripheralNum = -1
 	@State private var messageToHighlight: Int64 = 0
 	@FetchRequest private var allPrivateMessages: FetchedResults<MessageEntity>
-	
+
 	init(myInfo: MyInfoEntity, channel: ChannelEntity) {
 		self.myInfo = myInfo
 		self.channel = channel
-		
+
 		// Configure fetch request here
 		let request: NSFetchRequest<MessageEntity> = MessageEntity.fetchRequest()
 		request.sortDescriptors = [
 			NSSortDescriptor(keyPath: \MessageEntity.messageTimestamp, ascending: true)
 		]
+		// Filtruj wiadomości kanałowe (nie DM) i nie emoji
 		request.predicate = NSPredicate(
 			format: "channel == %ld AND toUser == nil AND isEmoji == false",
 			channel.index
 		)
 		_allPrivateMessages = FetchRequest(fetchRequest: request)
 	}
-	
+
 	func handleInteractionComplete() {
 		markMessagesAsRead()
 		redrawTapbacksTrigger = UUID()
 	}
-	
+
 	func markMessagesAsRead() {
 		do {
 			for unreadMessage in allPrivateMessages.filter({ !$0.read }) {
@@ -66,7 +67,22 @@ struct ChannelMessageList: View {
 
 	var body: some View {
 		// Cast allPrivateMessages to an array for easier indexing and ForEach.
-		let messages: [MessageEntity] = Array(allPrivateMessages)
+		let messages: [MessageEntity] = Array(allPrivateMessages).filter { message in
+			// If it's an emoji-only reply, hide it in the main list (it will be shown as a reaction/tapback instead)
+			if message.replyID > 0 && message.isEmojiOnlyReply {
+				return false
+			}
+			// If it's a reply and contains emoji, hide it
+			if message.replyID > 0 && message.isEmoji {
+				return false
+			}
+			// If it's a standalone emoji message on the channel (probably a reaction without replyID), hide it
+			if message.toUser == nil && message.isEmoji {
+				return false
+			}
+			// W przeciwnym razie pokaż
+			return true
+		}
 
 		// Precompute previous message
 		let previousByID: [Int64: MessageEntity?] = {
@@ -81,7 +97,7 @@ struct ChannelMessageList: View {
 				LazyVStack {
 					ForEach(messages, id: \.messageId) { message in
 						  let previousMessage: MessageEntity? = previousByID[message.messageId] ?? nil
-						  
+
 						  ChannelMessageRow(
 							  message: message,
 							  allMessages: allPrivateMessages,
@@ -92,7 +108,23 @@ struct ChannelMessageList: View {
 							  messageFieldFocused: $messageFieldFocused,
 							  messageToHighlight: $messageToHighlight,
 							  scrollView: scrollView,
-							  onInteractionComplete: handleInteractionComplete
+							  onInteractionComplete: handleInteractionComplete,
+							  onTapReaction: { emoji in
+								  Task {
+									  do {
+										  try await accessoryManager.sendMessage(
+											  message: emoji,
+											  toUserNum: 0,
+											  channel: channel.index,
+											  isEmoji: true,
+											  replyID: message.messageId
+										  )
+										  context.refresh(channel, mergeChanges: true)
+									  } catch {
+										  Logger.data.error("Failed to send reaction: \(error.localizedDescription)")
+									  }
+								  }
+							  }
 						  )
 						  .onAppear {
 							  // Only mark as read if the app is in the foreground
